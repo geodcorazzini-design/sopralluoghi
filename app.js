@@ -1,6 +1,6 @@
 /* Sopralluoghi – app offline per compilare la check-list ASPI e salvarla su Google Drive */
 "use strict";
-const VERSION = "1.1.2";
+const VERSION = "1.2.0";
 const CARTELLA_LAVORO = "FILE DI LAVORO";
 const GIORNI_AVVISO = 7;
 const CARTELLA_DRIVE = "VERBALE SOPRALLUOGHI ASPI";
@@ -159,7 +159,7 @@ const VIEWS = [["elenco", "≡", "Sopralluoghi"], ["compila", "✎", "Compila"],
 function go(v) { S.view = v; if (location.hash !== "#" + v) history.replaceState(null, "", "#" + v); render(); window.scrollTo(0, 0); }
 function renderBar() {
   const n = pending().length;
-  document.getElementById("netState").textContent = (navigator.onLine ? "online" : "offline") + (n ? ` · ${n} da caricare` : "");
+  document.getElementById("netState").textContent = `v${VERSION} · ` + (navigator.onLine ? "online" : "offline") + (n ? ` · ${n} da caricare` : "");
   const b = document.getElementById("syncBtn"); b.textContent = S.ui.busy || (n ? `Sincronizza (${n})` : "Sincronizza"); b.disabled = !!S.ui.busy;
 }
 function render() {
@@ -205,13 +205,39 @@ function vElenco() {
   <h2>Sopralluoghi (${S.verbali.length})</h2>
   <div class="list">${S.verbali.map(cardVerbale).join("") || `<p class="muted">Nessun sopralluogo. Creane uno con il pulsante qui sopra.</p>`}</div>`;
 }
+const addDay = (d, n) => { const [y, m, g] = d.split("-").map(Number); const x = new Date(y, m - 1, g + n); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`; };
+// giorni coperti dal programma: un cantiere notturno (22:00 → 06:00) compare sia nel giorno di inizio sia in quello dopo
+function giorniProgramma() {
+  const set = new Set();
+  ((S.prog && S.prog.cantieri) || []).forEach(c => { if (!c.dal) return; let d = c.dal; const fine = c.al && c.al >= c.dal ? c.al : c.dal; for (let k = 0; k < 10 && d <= fine; k++) { set.add(d); d = addDay(d, 1); } });
+  return [...set].sort();
+}
+const cantieriDelGiorno = g => ((S.prog && S.prog.cantieri) || []).filter(c => c.dal && c.dal <= g && (c.al && c.al >= c.dal ? c.al : c.dal) >= g)
+  .sort((a, b) => (a.dal + a.oreDal).localeCompare(b.dal + b.oreDal) || String(a.autostrada).localeCompare(String(b.autostrada)));
 function vNuovo() {
   const cs = (S.prog && S.prog.cantieri) || [];
-  return `<section class="card"><div class="row between"><h3>Da quale cantiere parti?</h3><button class="btn sm" type="button" data-act="newClose">Annulla</button></div>
-    <button class="btn" type="button" data-act="newFrom" data-id="">Sopralluogo senza programma</button>
-    ${cs.length ? `<p class="muted">Programma settimana dal ${Core.fmtD(S.prog.settimana)} (${esc(S.prog.name)})</p>
-    <div class="sheet">${cs.map(c => `<button class="cant" type="button" data-act="newFrom" data-id="${esc(c.id)}"><b>${esc(c.autostrada)} ${esc(c.carr)} · km ${esc(c.kmIn)} → ${esc(c.kmFin)}</b><span class="muted">${esc(fmtG(c.dal))} ${esc(c.oreDal)}–${esc(c.oreAl)} · ${esc((c.lavori || "").slice(0, 70))}</span><span class="muted">${esc([c.impSegn, c.impLavori].filter(Boolean).join(" · "))}</span></button>`).join("")}</div>`
-      : `<p class="muted">Nessun programma caricato: puoi importarlo in Impostazioni per precompilare dati e imprese.</p>`}</section>`;
+  const head = `<div class="row between"><h3>Nuovo sopralluogo</h3><button class="btn sm" type="button" data-act="newClose">Annulla</button></div>`;
+  const senza = `<button class="btn" type="button" data-act="newFrom" data-id="">Sopralluogo senza programma</button>`;
+  if (!cs.length) return `<section class="card">${head}<p class="muted">Nessun programma caricato. Mettilo in “${esc(CARTELLA_LAVORO)}” su Drive e premi “Aggiorna da Drive”.</p><div class="row">${navigator.onLine ? `<button class="btn" type="button" data-act="pullDrive">Aggiorna da Drive</button>` : ""}${senza}</div></section>`;
+  const giorni = giorniProgramma(); const oggi = Core.today();
+  if (!giorni.includes(S.ui.giorno)) S.ui.giorno = giorni.includes(oggi) ? oggi : (giorni.find(g => g >= oggi) || giorni[giorni.length - 1]);
+  const lista = cantieriDelGiorno(S.ui.giorno);
+  if (!lista.some(c => c.id === S.ui.cantSel)) S.ui.cantSel = lista[0] ? lista[0].id : "";
+  const c = lista.find(k => k.id === S.ui.cantSel);
+  const lab = k => `${k.autostrada} ${k.carr} · km ${k.kmIn} → ${k.kmFin} · ${k.oreDal}–${k.oreAl}${k.dal < S.ui.giorno ? " (dal giorno prima)" : ""}${k.schema ? " · " + k.schema.slice(0, 18) : ""} · ${(k.lavori || "").slice(0, 40)}`;
+  const fuori = !giorni.includes(oggi);
+  return `<section class="card">${head}
+    <p class="muted">Programma ${esc(S.prog.name)} · settimana dal ${Core.fmtD(S.prog.settimana)}</p>
+    ${fuori ? `<p class="err">Il programma caricato non comprende oggi (${Core.fmtD(oggi)}).${navigator.onLine ? " Se hai messo quello nuovo su Drive, aggiornalo." : ""}</p>${navigator.onLine ? `<button class="btn sm" type="button" data-act="pullDrive">Aggiorna da Drive</button>` : ""}` : ""}
+    <label class="f" for="nGiorno">Giorno<select id="nGiorno" class="inp" data-act="nGiorno">${giorni.map(g => `<option value="${g}" ${g === S.ui.giorno ? "selected" : ""}>${esc(fmtG(g))}${g === oggi ? " (oggi)" : ""} · ${cantieriDelGiorno(g).length} cantieri</option>`).join("")}</select></label>
+    <label class="f" for="nCant">Cantiere (${lista.length})<select id="nCant" class="inp" data-act="nCant">${lista.map(k => `<option value="${esc(k.id)}" ${k.id === S.ui.cantSel ? "selected" : ""}>${esc(lab(k))}</option>`).join("")}</select></label>
+    ${c ? `<div class="cant" style="cursor:default"><b>${esc(c.autostrada)} ${esc(c.carr)} · km ${esc(c.kmIn)} → ${esc(c.kmFin)}</b>
+      <span class="muted">${esc(fmtG(c.dal))} ${esc(c.oreDal)} → ${esc(fmtG(c.al || c.dal))} ${esc(c.oreAl)} · schema ${esc(c.schema || "—")} · corsie ${esc(c.corsie.join(", ") || "—")}</span>
+      <span>${esc(c.lavori || "")}</span>
+      <span class="muted">${esc([c.impSegn, c.impLavori].filter(Boolean).join(" · "))}</span>
+      ${c.prep.length ? `<span class="muted">Preposti: ${esc(c.prep.map(p => `${p.cognome} ${p.nome}`.trim() + (p.impresa ? ` (${p.impresa})` : "")).join(", "))}</span>` : `<span class="err">Nessun preposto indicato nel programma</span>`}</div>
+      <button class="btn pri" type="button" data-act="newFrom" data-id="${esc(c.id)}">Avvia sopralluogo su questo cantiere</button>` : `<p class="muted">Nessun cantiere in programma per questo giorno.</p>`}
+    ${senza}</section>`;
 }
 function cardVerbale(x) {
   const v = x.dati; const nc = Object.values(v.risposte).filter(r => r === "NC").length;
@@ -482,6 +508,8 @@ document.addEventListener("input", e => {
 document.addEventListener("change", async e => {
   const el = e.target; const a = el.dataset.act; const x = cur();
   try {
+    if (a === "nGiorno") { S.ui.giorno = el.value; S.ui.cantSel = ""; render(); return; }
+    if (a === "nCant") { S.ui.cantSel = el.value; render(); return; }
     if (a === "foto" && el.files.length) {
       toast("Elaboro le foto…");
       for (const file of el.files) { const { blob, w, h } = await compress(file); const id = uid("f"); await DB.putFoto(id, blob); x.foto.push({ id, w, h, voce: "", nota: "" }); }
