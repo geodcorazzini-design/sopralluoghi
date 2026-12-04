@@ -1,6 +1,6 @@
 /* Sopralluoghi – app offline per compilare la check-list ASPI e salvarla su Google Drive */
 "use strict";
-const VERSION = "1.2.0";
+const VERSION = "1.2.1";
 const CARTELLA_LAVORO = "FILE DI LAVORO";
 const GIORNI_AVVISO = 7;
 const CARTELLA_DRIVE = "VERBALE SOPRALLUOGHI ASPI";
@@ -165,9 +165,13 @@ function renderBar() {
 function render() {
   renderBar();
   document.getElementById("tabs").innerHTML = VIEWS.map(([k, ic, l]) => `<button class="tab" type="button" data-act="go" data-v="${k}" ${S.view === k ? 'aria-current="page"' : ""}><b aria-hidden="true">${ic}</b>${l}</button>`).join("");
-  const ae = document.activeElement && document.activeElement.id;
+  const aeEl = document.activeElement; const ae = aeEl && aeEl.id; let sel = null;
+  try { if (aeEl && typeof aeEl.selectionStart === "number") sel = [aeEl.selectionStart, aeEl.selectionEnd]; } catch (e) { sel = null; }
   document.getElementById("app").innerHTML = ({ elenco: vElenco, compila: vCompila, personale: vPersonale, impostazioni: vImpostazioni }[S.view] || vElenco)();
-  if (ae) { const el = document.getElementById(ae); if (el && el.focus) el.focus({ preventScroll: true }); }
+  if (ae) {
+    const el = document.getElementById(ae);
+    if (el && el.focus) { el.focus({ preventScroll: true }); if (sel && el.setSelectionRange) { try { el.setSelectionRange(sel[0], sel[1]); } catch (e) { /* campi data/ora */ } } }
+  }
   hydrateThumbs();
   if (S.view === "impostazioni" && navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then(m => {
     const el = document.getElementById("storeInfo"); if (el) el.textContent = `Memoria usata dall'app: ${(m.usage / 1048576).toFixed(1)} MB (disponibili ${(m.quota / 1073741824).toFixed(1)} GB).`;
@@ -352,20 +356,23 @@ function vCompila() {
 /* Personale */
 function vPersonale() {
   if (!S.itp) return `<section class="card"><h3>File verifiche ITP non caricato</h3><p class="muted">Caricalo in Impostazioni per cercare operatori e controllare le scadenze anche offline.</p><button class="btn" type="button" data-act="go" data-v="impostazioni">Apri Impostazioni</button></section>`;
-  const q = Core.norm(S.ui.q);
-  const res = q.length < 2 ? [] : S.itp.operators.filter(o => Core.norm(o.nome).includes(q) || Core.norm(o.impApp).includes(q) || Core.norm(o.impSub).includes(q) || String(o.baw || "").includes(q) || String(o.contratto || "").includes(q)).slice(0, 40);
-  const D = Core.today();
   return `<h2>Personale verificato</h2>
   <p class="muted">${S.itp.operators.length} operatori da ${esc(S.itp.name)} (caricato ${esc(fmtTs(S.itp.at))}). Scadenze calcolate a oggi.</p>
   <label class="f" for="q">Cerca per nome, impresa, codice BAW o contratto<input id="q" type="search" value="${esc(S.ui.q)}" data-act="q" autocomplete="off" autocapitalize="characters"></label>
-  <div class="list">${res.map(o => {
+  <div class="list" id="pRes">${personaleRisultati()}</div>`;
+}
+function personaleRisultati() {
+  const q = Core.norm(S.ui.q);
+  const res = q.length < 2 ? [] : S.itp.operators.filter(o => Core.norm(o.nome).includes(q) || Core.norm(o.impApp).includes(q) || Core.norm(o.impSub).includes(q) || String(o.baw || "").includes(q) || String(o.contratto || "").includes(q)).slice(0, 40);
+  const D = Core.today();
+  return res.map(o => {
     const merged = new Map();
     ["operatore", "preposto", "emergenze"].forEach(r => Core.verificaPersona(o, r, D, []).items.forEach(it => { if (!merged.has(it.k)) merged.set(it.k, it); }));
     const ver = Core.verificaPersona(o, "operatore", D, []);
     return `<article class="card lv-${ver.lv === "none" ? "ok" : ver.lv}"><div class="row between"><b>${esc(o.nome)}</b><span class="pill ${ver.lv === "none" ? "ok" : ver.lv}">${lvTxt[ver.lv]}</span></div>
       <dl class="kv"><dt>Impresa</dt><dd>${esc([o.impApp, o.impSub].filter(x => x && !/^N\/?A$/i.test(x)).join(" → "))}</dd><dt>Contratto</dt><dd>${esc(o.contratto || "—")}</dd><dt>Cod. BAW</dt><dd>${esc(o.baw || "—")}</dd><dt>Rilascio aut.</dt><dd>${esc(o.rilascio || "—")}</dd>${o.note ? `<dt>Note</dt><dd>${esc(o.note)}</dd>` : ""}</dl>
       <div class="docs">${[...merged.values()].map(it => `<span class="d ${it.lv}">${esc(it.label)}: ${esc(it.txt)}</span>`).join("")}</div></article>`;
-  }).join("") || (q.length >= 2 ? `<p class="muted">Nessun risultato.</p>` : "")}</div>`;
+  }).join("") || (q.length >= 2 ? `<p class="muted">Nessun risultato.</p>` : `<p class="muted">Scrivi almeno 2 lettere.</p>`);
 }
 
 /* Impostazioni */
@@ -503,7 +510,7 @@ document.addEventListener("input", e => {
   if (el.dataset.f && x) { setPath(x.dati, el.dataset.f, el.value); saveV(x); return; }
   if (el.dataset.fnota && x) { const f = x.foto.find(k => k.id === el.dataset.fnota); if (f) { f.nota = el.value; saveV(x); } return; }
   if (el.dataset.s) { S.settings[el.dataset.s] = el.value.trim(); clearTimeout(saveSettings.t); saveSettings.t = setTimeout(saveSettings, 300); return; }
-  if (el.dataset.act === "q") { S.ui.q = el.value; render(); }
+  if (el.dataset.act === "q") { S.ui.q = el.value; const r = document.getElementById("pRes"); if (r) r.innerHTML = personaleRisultati(); }
 });
 document.addEventListener("change", async e => {
   const el = e.target; const a = el.dataset.act; const x = cur();

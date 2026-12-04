@@ -1,5 +1,5 @@
 /* Service worker: con la rete prende sempre i file aggiornati, senza rete usa la copia salvata */
-const CACHE = "sopralluoghi-v1.2.0";
+const CACHE = "sopralluoghi-v1.2.1";
 const ASSETS = ["./", "./index.html", "./app.css", "./app.js", "./lib/core.js", "./lib/docx-fill.js", "./lib/drive.js",
   "./vendor/jszip.min.js", "./vendor/xlsx.full.min.js", "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png"];
 self.addEventListener("install", e => {
